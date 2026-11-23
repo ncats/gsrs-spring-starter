@@ -1,6 +1,7 @@
 package gsrs.controller.hateoas;
 
 import java.net.URI;
+import java.net.URISyntaxException;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -20,6 +21,14 @@ public class IxContext {
     
     @Value("${application.host:#{null}}")
     private String host;
+
+    /**
+     * Public API path prefix used when the service is mounted below a
+     * gateway or servlet context.  Keep relativeBasePath as a fallback for
+     * compatibility with deployments that may already use that property.
+     */
+    @Value("${relativeBaseUrl:${relativeBasePath:}}")
+    private String relativeBasePath;
     
 
     /**
@@ -31,11 +40,12 @@ public class IxContext {
     // TODO: Major link refactoring is required to fix special cases of contexts in
     // web containers, extra prefix contexts, etc
     public URI getEffectiveAdaptedURI(URI uri) {
-        if(host==null) return uri;
-        String uhost = requestHostAndPort(uri);
-        String rhost = getEffectiveHostURI();
-        
-        return URI.create(uri.toString().replace(uhost,rhost));
+        URI adapted = uri;
+        if(host!=null) {
+            String uhost = requestHostAndPort(uri);
+            adapted = URI.create(uri.toString().replace(uhost, host));
+        }
+        return addRelativeBasePath(adapted);
     }
     
     
@@ -89,7 +99,36 @@ public class IxContext {
         }else {
             apiBuilder.append(configHostAndPort);
         }
-        return apiBuilder.toString();
+        return apiBuilder + normalizedRelativeBasePath();
+    }
+
+    private URI addRelativeBasePath(URI uri) {
+        String basePath = normalizedRelativeBasePath();
+        if(basePath.isEmpty() || uri.getRawPath().equals(basePath)
+                || uri.getRawPath().startsWith(basePath + "/")) {
+            return uri;
+        }
+        try {
+            String path = basePath + (uri.getRawPath().startsWith("/") ? uri.getRawPath() : "/" + uri.getRawPath());
+            return new URI(uri.getScheme(), uri.getUserInfo(), uri.getHost(), uri.getPort(),
+                    path, uri.getRawQuery(), uri.getRawFragment());
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid relativeBaseUrl: " + relativeBasePath, e);
+        }
+    }
+
+    private String normalizedRelativeBasePath() {
+        if(relativeBasePath == null || relativeBasePath.isBlank() || "/".equals(relativeBasePath.trim())) {
+            return "";
+        }
+        String normalized = relativeBasePath.trim();
+        if(!normalized.startsWith("/")) {
+            normalized = "/" + normalized;
+        }
+        while(normalized.endsWith("/") && normalized.length() > 1) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return normalized;
     }
     
 }
