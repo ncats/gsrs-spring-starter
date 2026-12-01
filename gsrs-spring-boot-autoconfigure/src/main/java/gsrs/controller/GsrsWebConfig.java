@@ -12,8 +12,11 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcRegistrations;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.converter.ByteArrayHttpMessageConverter;
+import org.springframework.http.converter.HttpMessageConverters;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.util.ReflectionUtils;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -94,6 +97,81 @@ public class GsrsWebConfig {
     @Bean
     public JacksonJsonHttpMessageConverter mappingJacksonHttpMessageConverter( @Qualifier("defaultMapper") JsonMapper jacksonJsonMapper) {
         return new JacksonJsonHttpMessageConverter(jacksonJsonMapper);
+    }
+
+    /*
+    This was done for springDoc, but could potentially affect other code behavior.
+
+    If we want to limit it to spring-doc codex said to do this:
+    Yes. Best way is to replace the global “put `ByteArrayHttpMessageConverter` first for everything” with a small converter that only
+    claims `byte[]` responses for springdoc URLs.
+     ```
+     converterList.add(0, new SpringdocByteArrayHttpMessageConverter());
+     ```
+    and that converter would only return `true` when:
+    - response body type is `byte[]`
+    - current request path is `/v3/api-docs` or under `/v3/api-docs/**`
+    For all other GSRS endpoints, it would say “not mine,” and Spring would continue using the normal converter order.
+     */
+//    @Bean
+//    public WebMvcConfigurer gsrsByteArrayMessageConverterConfigurer() {
+//        return new WebMvcConfigurer() {
+//            @Override
+//            public void configureMessageConverters(HttpMessageConverters.ServerBuilder converters) {
+//                converters.configureMessageConvertersList(converterList -> {
+//                    converterList.removeIf(ByteArrayHttpMessageConverter.class::isInstance);
+//                    converterList.add(0, new ByteArrayHttpMessageConverter());
+//                });
+//            }
+//        };
+//    }
+
+
+   // __aw__ finalize this choice
+    @Bean
+    public WebMvcConfigurer gsrsByteArrayMessageConverterConfigurer() {
+        return new WebMvcConfigurer() {
+            @Override
+            public void configureMessageConverters(
+                    HttpMessageConverters.ServerBuilder converters) {
+
+                converters.configureMessageConvertersList(converterList -> {
+                    converterList.removeIf(
+                            ByteArrayHttpMessageConverter.class::isInstance);
+
+                    converterList.add(0, new ByteArrayHttpMessageConverter() {
+                        @Override
+                        public boolean canWrite(
+                                Class<?> clazz,
+                                org.springframework.http.MediaType mediaType) {
+
+                            if (!super.canWrite(clazz, mediaType)) {
+                                return false;
+                            }
+
+                            org.springframework.web.context.request.RequestAttributes attributes =
+                                    org.springframework.web.context.request.RequestContextHolder
+                                            .getRequestAttributes();
+
+                            if (!(attributes instanceof org.springframework.web.context.request.ServletRequestAttributes requestAttributes)) {
+                                return false;
+                            }
+
+                            jakarta.servlet.http.HttpServletRequest request =
+                                    requestAttributes.getRequest();
+
+                            String requestUri = request.getRequestURI();
+                            String contextPath = request.getContextPath();
+
+                            String path = requestUri.substring(contextPath.length());
+
+                            return path.equals("/v3/api-docs")
+                                    || path.startsWith("/v3/api-docs/");
+                        }
+                    });
+                });
+            }
+        };
     }
 
 }
