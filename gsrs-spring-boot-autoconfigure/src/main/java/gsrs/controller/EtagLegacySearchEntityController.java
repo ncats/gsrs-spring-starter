@@ -117,7 +117,7 @@ GET     /$context<[a-z0-9_]+>/export/:etagId/:format               ix.core.contr
     }
 
     @GetGsrsRestApiMapping("/export/{etagId}")
-    public Object exportLinks(@PathVariable("etagId") String etagId,
+    public Object   exportLinks(@PathVariable("etagId") String etagId,
                               @RequestParam Map<String, String> parameters) throws Exception {
         //the parameter called 'etagid' might be a file extension...
         ExporterFactory matchingFactory = getFirstMatchingExporterFactory(etagId);

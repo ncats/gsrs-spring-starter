@@ -25,8 +25,10 @@ public class HttpLoopBackConfig {
     private String protocol;
     private String hostname;
     private int port;
-    // Use in a pinch, if server configuration points to an endpoint with the prefix included in the URL that causes the API call not to work. 
+    // Public prefix to remove before making an internal loopback request.
     private String stripPrefixFromPath;
+    // Optional path under which the internal service is mounted.
+    private String basePath;
 
     private List<Map<String, Object>> requests = new ArrayList<>();
 
@@ -54,6 +56,14 @@ public class HttpLoopBackConfig {
     }
     public void setStripPrefixFromPath(String stripPrefixFromPath) {
         this.stripPrefixFromPath = stripPrefixFromPath;
+    }
+
+    public String getBasePath() {
+        return basePath;
+    }
+
+    public void setBasePath(String basePath) {
+        this.basePath = basePath;
     }
 
     public List<Map<String, Object>> getRequests() {

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import org.springframework.hateoas.*;
+import gsrs.springUtils.StaticContextAccessor;
 
 import java.net.URI;
 import java.util.LinkedHashMap;
@@ -36,17 +37,8 @@ class CollectionFieldLink extends Link implements GsrsCustomLink{
         //TODO add support for beyond v1.  maybe add version to the GsrsUnwrappedEntityModel ?
         String apiPath = "/api/v1" + uri.getRawPath().replace("/**", "/"+field);
 
-        String host = uri.getHost();
-        int port = uri.getPort();
-        String scheme = uri.getScheme();
         StringBuilder apiBuilder = new StringBuilder(apiPath.length() + 20);
-        if(scheme !=null){
-            apiBuilder.append(scheme+"://");
-        }
-        apiBuilder.append(host==null?"localhost": host);
-        if(port >=0){
-            apiBuilder.append(":"+port);
-        }
+        apiBuilder.append(StaticContextAccessor.getBean(IxContext.class).getEffectiveHostURI());
 
         apiBuilder.append(apiPath);
         this.link = link.withHref(apiBuilder.toString());
