@@ -353,7 +353,7 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
     }
 
     //!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-    //MECHANISM TO SAVE IMPORT META DATA
+    //MECHANISM TO SAVE IMPORT METADATA
     //TODO: move to better data store, perhaps more like export/download service
     protected final Map<UUID, ImportTaskMetaData<T>> importTaskCache = new ConcurrentHashMap<>();
 
@@ -548,7 +548,7 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
         return handleDataRetrieval(id, segment, queryParameters);
     }
 
-   @canImportData
+    @canImportData
     @GetGsrsRestApiMapping(value = {"/stagingArea({id})", "/stagingArea/{id}"})
     public ResponseEntity<Object> getImportDataFullNoSegment(@PathVariable("id") String id,
                                                              @RequestParam Map<String, String> queryParameters,
@@ -692,6 +692,95 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             new ResponseEntity<>(previewResult, HttpStatus.BAD_REQUEST);
         }
         return new ResponseEntity<>(previewResult, HttpStatus.OK);
+    }
+
+    //UPLOAD, parse and return JSON
+    @canImportData
+    @PostGsrsRestApiMapping("/parse")
+    public ResponseEntity<Object> handleDirectParse(@RequestParam("file") MultipartFile file,
+                                               @RequestParam Map<String, String> queryParameters) throws Exception {
+        log.trace("handleDirectParse start");
+        try {
+
+            String adapterName = queryParameters.get("adapter");
+            log.trace("handleDirectParse, adapterName: {}; platformTransactionManager: {}", adapterName, platformTransactionManager);
+            String fileEncoding = queryParameters.get("fileEncoding");
+            log.trace("fileEncoding: " + fileEncoding);
+            String entityType = queryParameters.get("entityType");//type of domain object to create, eventually
+            Objects.requireNonNull(entityType, "Must supply entityType (class of object to create)");
+
+            //pass the rest of the queryParameters to the task so they can be used by the adapter
+            JsonNode queryParameterNode = mapper.valueToTree(queryParameters);
+
+            TransactionTemplate transactionTemplate = new TransactionTemplate(platformTransactionManager);
+            transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+            UUID payloadId = transactionTemplate.execute(status -> {
+                try {
+                    Payload payload = payloadService.createPayload(file.getOriginalFilename(),
+                            PayloadController.predictMimeTypeFromFile(file),
+                            file.getBytes(),
+                            PayloadService.PayloadPersistType.TEMP);
+                    return payload.id;
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+            log.trace("payloadid: " + payloadId);
+            assert payloadId != null;
+            Payload payload = payloadRepository.findById(payloadId).get();
+            ImportTaskMetaData itmd = from(payload);
+            if (adapterName != null) {
+                itmd.setAdapter(adapterName);
+            }
+            itmd.setEntityType(entityType);
+            itmd.setFileEncoding(fileEncoding);
+            itmd.setInputSettings(queryParameterNode);
+            if (itmd.getAdapter() != null && itmd.getAdapterSettings() == null) {
+                itmd = predictSettings(itmd, queryParameters);
+                //save after we assign the fields we'll need later on
+            }
+            log.trace("queryParameterNode: {}", queryParameterNode);
+            if (itmd.getAdapterSettings() == null) {
+                log.trace("AdapterSettings was null");
+                itmd.setAdapterSettings(JsonNodeFactory.instance.objectNode());
+            }
+            ((ObjectNode) itmd.getAdapterSettings()).set("parameters", queryParameterNode);
+            log.trace("set parameter node");
+            itmd = saveImportTaskToCache(itmd).get();
+
+            if (itmd != null && itmd.adapterSettings != null) {
+                //log.trace("itmd.adapterSettings: {}", itmd.adapterSettings.toPrettyString());
+            } else {
+                log.warn("itmd.adapterSettings null");
+            }
+            ImportUtilities<T> importUtilities = new ImportUtilities<>(getEntityService().getContext(), getEntityService().getEntityClass(),
+                    getDefaultStagingAreaService());
+            AutowireHelper.getInstance().autowire(importUtilities);
+            Stream<T> objectStream = importUtilities.generateObjects(itmd, queryParameters);
+            ArrayNode previewNode = JsonNodeFactory.instance.arrayNode();
+
+            objectStream.forEach(object -> {
+                try {
+                    ObjectNode singleRecord = JsonNodeFactory.instance.objectNode();
+                    JsonNode dataAsNode = mapper.readTree(mapper.writeValueAsString(object));
+                    singleRecord.set("data", dataAsNode);
+                    previewNode.add(dataAsNode);
+                    log.trace("added one record to output");
+                } catch (Exception e) {
+                    log.error("Error serializing imported GSRS object", e);
+                    throw new RuntimeException(e);
+                }
+            });
+            ObjectNode result = JsonNodeFactory.instance.objectNode();
+            log.trace("set up output node");
+            result.set("parsedData", previewNode);
+            return new ResponseEntity<>(GsrsControllerUtil.enhanceWithView(result, queryParameters), HttpStatus.OK);
+        } catch (Throwable t) {
+            t.printStackTrace();
+            log.error("Error in handleImport", t);
+            throw t;
+        }
     }
 
     //May required additional work
@@ -1229,6 +1318,7 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
                     taskFromInput = predictSettings(taskFromInput, queryParameters);
                 }
                 log.trace("generating preview data using latest data");
+                // other ????
                 objectStream = importUtilities.generateObjects(taskFromInput, queryParameters);
                 service = getStagingAreaService(taskFromInput);
                 usableTask = taskFromInput;
