@@ -695,7 +695,6 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
     }
 
     //UPLOAD, parse and return JSON
-    @canImportData
     @PostGsrsRestApiMapping("/parse")
     public ResponseEntity<Object> handleDirectParse(@RequestParam("file") MultipartFile file,
                                                @RequestParam Map<String, String> queryParameters) throws Exception {
@@ -749,29 +748,25 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             log.trace("set parameter node");
             itmd = saveImportTaskToCache(itmd).get();
 
-            if (itmd != null && itmd.adapterSettings != null) {
-                //log.trace("itmd.adapterSettings: {}", itmd.adapterSettings.toPrettyString());
-            } else {
-                log.warn("itmd.adapterSettings null");
-            }
+            Objects.requireNonNull(itmd, "ImportTaskMetaData must be non-null");
             ImportUtilities<T> importUtilities = new ImportUtilities<>(getEntityService().getContext(), getEntityService().getEntityClass(),
                     getDefaultStagingAreaService());
             AutowireHelper.getInstance().autowire(importUtilities);
-            Stream<T> objectStream = importUtilities.generateObjects(itmd, queryParameters);
             ArrayNode previewNode = JsonNodeFactory.instance.arrayNode();
-
-            objectStream.forEach(object -> {
-                try {
-                    ObjectNode singleRecord = JsonNodeFactory.instance.objectNode();
-                    JsonNode dataAsNode = mapper.readTree(mapper.writeValueAsString(object));
-                    singleRecord.set("data", dataAsNode);
-                    previewNode.add(dataAsNode);
-                    log.trace("added one record to output");
-                } catch (Exception e) {
-                    log.error("Error serializing imported GSRS object", e);
-                    throw new RuntimeException(e);
-                }
-            });
+            try( Stream<T> objectStream = importUtilities.generateObjects(itmd, queryParameters)){
+                objectStream.forEach(object -> {
+                    try {
+                        ObjectNode singleRecord = JsonNodeFactory.instance.objectNode();
+                        JsonNode dataAsNode = mapper.valueToTree(object);
+                        singleRecord.set("data", dataAsNode);
+                        previewNode.add(dataAsNode);
+                        log.trace("added one record to output");
+                    } catch (Exception e) {
+                        log.error("Error serializing imported GSRS object", e);
+                        throw new RuntimeException(e);
+                    }
+                });
+            }
             ObjectNode result = JsonNodeFactory.instance.objectNode();
             log.trace("set up output node");
             result.set("parsedData", previewNode);
