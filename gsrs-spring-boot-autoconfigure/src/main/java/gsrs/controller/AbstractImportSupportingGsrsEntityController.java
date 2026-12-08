@@ -2,6 +2,7 @@ package gsrs.controller;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.security.access.prepost.PreAuthorize;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -57,6 +58,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -695,12 +697,12 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
     }
 
     //UPLOAD, parse and return JSON
+    @PreAuthorize("isAuthenticated()")
     @PostGsrsRestApiMapping("/parse")
     public ResponseEntity<Object> handleDirectParse(@RequestParam("file") MultipartFile file,
                                                @RequestParam Map<String, String> queryParameters) throws Exception {
         log.trace("handleDirectParse start");
         try {
-
             String adapterName = queryParameters.get("adapter");
             log.trace("handleDirectParse, adapterName: {}; platformTransactionManager: {}", adapterName, platformTransactionManager);
             String fileEncoding = queryParameters.get("fileEncoding");
@@ -714,20 +716,15 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             TransactionTemplate transactionTemplate = new TransactionTemplate(platformTransactionManager);
             transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
-            UUID payloadId = transactionTemplate.execute(status -> {
-                try {
-                    Payload payload = payloadService.createPayload(file.getOriginalFilename(),
-                            PayloadController.predictMimeTypeFromFile(file),
-                            file.getBytes(),
-                            PayloadService.PayloadPersistType.TEMP);
-                    return payload.id;
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            });
-            log.trace("payloadid: " + payloadId);
-            assert payloadId != null;
-            Payload payload = payloadRepository.findById(payloadId).get();
+            Payload payload;
+            try {
+                payload = payloadService.createPayload(file.getOriginalFilename(),
+                        PayloadController.predictMimeTypeFromFile(file),
+                        file.getBytes(),
+                        PayloadService.PayloadPersistType.TEMP);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
             ImportTaskMetaData itmd = from(payload);
             if (adapterName != null) {
                 itmd.setAdapter(adapterName);
@@ -756,9 +753,8 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             try( Stream<T> objectStream = importUtilities.generateObjects(itmd, queryParameters)){
                 objectStream.forEach(object -> {
                     try {
-                        ObjectNode singleRecord = JsonNodeFactory.instance.objectNode();
                         JsonNode dataAsNode = mapper.valueToTree(object);
-                        singleRecord.set("data", dataAsNode);
+                        removeEverywhere(dataAsNode, "_matchContext");
                         previewNode.add(dataAsNode);
                         log.trace("added one record to output");
                     } catch (Exception e) {
@@ -778,6 +774,14 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
         }
     }
 
+    private static void removeEverywhere(JsonNode node, String name) {
+        if (node instanceof ObjectNode obj) {
+            obj.remove(name);
+        }
+        for (JsonNode child : node) {   // object values or array elements
+            removeEverywhere(child, name);
+        }
+    }
     //May required additional work
     @canImportData
     @GetGsrsRestApiMapping(value = {"/stagingArea({id})/@validate", "/stagingArea/{id}/@validate"})
