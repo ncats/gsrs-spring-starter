@@ -58,6 +58,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
@@ -750,22 +751,28 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
                     getDefaultStagingAreaService());
             AutowireHelper.getInstance().autowire(importUtilities);
             ArrayNode previewNode = JsonNodeFactory.instance.arrayNode();
+            AtomicInteger counter = new AtomicInteger(0);
+            AtomicInteger errorCounter = new AtomicInteger(0);
             try( Stream<T> objectStream = importUtilities.generateObjects(itmd, queryParameters)){
                 objectStream.forEach(object -> {
                     try {
+                        int currentCount = counter.incrementAndGet();
+                        log.trace("About to start record {}", currentCount);
                         JsonNode dataAsNode = mapper.valueToTree(object);
                         removeEverywhere(dataAsNode, "_matchContext");
                         previewNode.add(dataAsNode);
-                        log.trace("added one record to output");
+                        log.trace("completed record {}", currentCount);
                     } catch (Exception e) {
+                        errorCounter.incrementAndGet();
                         log.error("Error serializing imported GSRS object", e);
-                        throw new RuntimeException(e);
                     }
                 });
             }
             ObjectNode result = JsonNodeFactory.instance.objectNode();
             log.trace("set up output node");
-            result.set("parsedData", previewNode);
+            result.put("total records", counter.get());
+            result.put("total errors", errorCounter.get());
+            result.set("parsed data", previewNode);
             return new ResponseEntity<>(GsrsControllerUtil.enhanceWithView(result, queryParameters), HttpStatus.OK);
         } catch (Throwable t) {
             t.printStackTrace();
