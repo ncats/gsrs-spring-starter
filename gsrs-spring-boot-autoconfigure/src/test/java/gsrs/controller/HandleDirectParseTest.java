@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -67,7 +67,7 @@ class HandleDirectParseTest {
         payload.mimeType = "text/plain";
         payload.size = (long) file.getSize();
         when(payloadService.createPayload(anyString(), anyString(), any(byte[].class),
-                eq(PayloadService.PayloadPersistType.TEMP))).thenReturn(payload);
+                eq(PayloadService.PayloadPersistType.TEMP), eq(false))).thenReturn(payload);
     }
 
     @Test
@@ -80,7 +80,7 @@ class HandleDirectParseTest {
 
         JsonNode result = parse(Stream.of((Object) first, second).onClose(() -> closed.set(true)));
 
-        assertEquals(mapper.readTree("{\"parsedData\":[{\"name\":\"first\","
+        assertEquals(mapper.readTree("{\"totalRecords\":2,\"totalErrors\":0,\"parsedData\":[{\"name\":\"first\","
                 + "\"nested\":{\"keep\":true},\"items\":[{\"value\":1},null,\"text\"]},"
                 + "{\"name\":\"second\"}]}"), result);
         assertTrue(closed.get());
@@ -90,19 +90,19 @@ class HandleDirectParseTest {
     void emptyStreamReturnsAnEmptyParsedDataArrayAndClosesStream() throws Exception {
         AtomicBoolean closed = new AtomicBoolean();
 
-        assertEquals(mapper.readTree("{\"parsedData\":[]}"),
+        assertEquals(mapper.readTree("{\"totalRecords\":0,\"totalErrors\":0,\"parsedData\":[]}"),
                 parse(Stream.empty().onClose(() -> closed.set(true))));
         assertTrue(closed.get());
     }
 
     @Test
-    void createsTemporaryPayloadAndCachesMetadataWithAllParameters() throws Exception {
+    void createsMetadataWithoutPersistingContentAndCachesAllParameters() throws Exception {
         parameters.put("fileEncoding", "UTF-8");
         parameters.put("customOption", "customValue");
         parse(Stream.empty());
 
         verify(payloadService).createPayload(eq("records.txt"), eq("text/plain"),
-                eq(file.getBytes()), eq(PayloadService.PayloadPersistType.TEMP));
+                eq(file.getBytes()), eq(PayloadService.PayloadPersistType.TEMP), eq(false));
         assertEquals(1, controller.importTaskCache.size());
         ImportTaskMetaData<Object> task = controller.importTaskCache.values().iterator().next();
         assertEquals(payload.id, task.getPayloadID());
@@ -122,12 +122,13 @@ class HandleDirectParseTest {
         ImportAdapterFactory<Object> factory = mock(ImportAdapterFactory.class);
         controller.factory = factory;
         doReturn(StagingAreaService.class).when(factory).getStagingAreaService();
-        ByteArrayInputStream input = new ByteArrayInputStream(file.getBytes());
-        when(payloadService.getPayloadAsInputStream(payload.id)).thenReturn(Optional.of(input));
         ImportAdapterStatistics statistics = new ImportAdapterStatistics();
         statistics.setAdapterSettings(mapper.readTree("{\"delimiter\":\";\"}"));
         statistics.setAdapterSchema(mapper.readTree("{\"type\":\"object\"}"));
-        when(factory.predictSettings(eq(input), any(ObjectNode.class))).thenReturn(statistics);
+        when(factory.predictSettings(any(InputStream.class), any(ObjectNode.class))).thenAnswer(invocation -> {
+            assertArrayEquals(file.getBytes(), ((InputStream) invocation.getArgument(0)).readAllBytes());
+            return statistics;
+        });
 
         parse(Stream.empty());
 
@@ -145,7 +146,6 @@ class HandleDirectParseTest {
         parameters.put("adapter", "test-adapter");
         controller.factory = mock(ImportAdapterFactory.class);
         doReturn(StagingAreaService.class).when(controller.factory).getStagingAreaService();
-        when(payloadService.getPayloadAsInputStream(payload.id)).thenReturn(Optional.empty());
 
         parse(Stream.empty());
 
@@ -191,7 +191,7 @@ class HandleDirectParseTest {
     }
 
     @Test
-    void wrapsSerializationFailureAndClosesStream() throws Exception {
+    void countsSerializationFailureAndClosesStream() throws Exception {
         JsonMapper failingMapper = spy(mapper);
         Object record = new Object();
         IllegalArgumentException failure = new IllegalArgumentException("cannot serialize record");
@@ -199,10 +199,11 @@ class HandleDirectParseTest {
         ReflectionTestUtils.setField(controller, "mapper", failingMapper);
         AtomicBoolean closed = new AtomicBoolean();
 
-        RuntimeException error = assertThrows(RuntimeException.class,
-                () -> parse(Stream.of(record).onClose(() -> closed.set(true))));
+        JsonNode result = parse(Stream.of(record).onClose(() -> closed.set(true)));
 
-        assertSame(failure, error.getCause());
+        assertEquals(1, result.get("totalRecords").asInt());
+        assertEquals(1, result.get("totalErrors").asInt());
+        assertTrue(result.get("parsedData").isEmpty());
         assertTrue(closed.get());
     }
 
@@ -211,8 +212,11 @@ class HandleDirectParseTest {
         try (MockedStatic<AutowireHelper> autowire = mockStatic(AutowireHelper.class);
              MockedStatic<GsrsControllerUtil> views = mockStatic(GsrsControllerUtil.class);
              MockedConstruction<ImportUtilities> utilities = mockConstruction(ImportUtilities.class,
-                     (utility, context) -> when(utility.generateObjects(any(), same(parameters)))
-                             .thenReturn(records))) {
+                     (utility, context) -> when(utility.generateObjects(any(), same(parameters), any(InputStream.class)))
+                             .thenAnswer(invocation -> {
+                                 assertArrayEquals(file.getBytes(), ((InputStream) invocation.getArgument(2)).readAllBytes());
+                                 return records;
+                             }))) {
             autowire.when(AutowireHelper::getInstance).thenReturn(mock(AutowireHelper.class));
             views.when(() -> GsrsControllerUtil.enhanceWithView(any(ObjectNode.class), same(parameters)))
                     .thenAnswer(invocation -> {
@@ -225,7 +229,8 @@ class HandleDirectParseTest {
 
             assertEquals(HttpStatus.OK, response.getStatusCode());
             ArgumentCaptor<ImportTaskMetaData> task = ArgumentCaptor.forClass(ImportTaskMetaData.class);
-            verify(utilities.constructed().get(0)).generateObjects(task.capture(), same(parameters));
+            verify(utilities.constructed().get(0)).generateObjects(task.capture(), same(parameters), any(InputStream.class));
+            verify(payloadService, never()).getPayloadAsInputStream(any(UUID.class));
             assertSame(controller.importTaskCache.get(task.getValue().getInternalUuid()), task.getValue());
             return (JsonNode) ((GsrsUnwrappedEntityModel) response.getBody()).getObj();
         }

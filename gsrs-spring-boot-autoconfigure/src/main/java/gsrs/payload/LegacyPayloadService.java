@@ -46,6 +46,13 @@ public class LegacyPayloadService implements PayloadService {
     @Override
     @Transactional
     public Payload createPayload(String name, String mime, InputStream content, PayloadPersistType persistType) throws IOException {
+        return createPayload(name, mime, content, persistType, true);
+    }
+
+    @Override
+    @Transactional
+    public Payload createPayload(String name, String mime, InputStream content, PayloadPersistType persistType,
+                                 boolean persistFile) throws IOException {
         //Take from GSRS 2.7 PayloadFactory (with minor adjustments)
         MessageDigest md;
         try {
@@ -53,11 +60,12 @@ public class LegacyPayloadService implements PayloadService {
         }catch(NoSuchAlgorithmException e){
             throw new IOException(e);
         }
-        File tmp = File.createTempFile("___", ".tmp", configuration.getBase());
+        File tmp = persistFile ? File.createTempFile("___", ".tmp", configuration.getBase()) : null;
         Payload payload = null;
         try {
             long size = 0L;
-            try (OutputStream fos = new BufferedOutputStream(new FileOutputStream(tmp));
+            try (OutputStream fos = tmp == null ? OutputStream.nullOutputStream()
+                    : new BufferedOutputStream(new FileOutputStream(tmp));
                  InputStream in = new DigestInputStream(new BufferedInputStream(content), md)) {
                 //default buffersize of BufferedOutputStream is 8K
                 byte[] buf = new byte[8192];
@@ -74,7 +82,9 @@ public class LegacyPayloadService implements PayloadService {
             Optional<Payload> preExistingPayload = payloadRepository.findBySha1(sha1);
             if (preExistingPayload.isPresent()) {
                 payload = preExistingPayload.get();
-                preExistingFile = getPayloadAsFile(payload);
+                if (persistFile) {
+                    preExistingFile = getPayloadAsFile(payload);
+                }
             }
 
             if (payload == null) {
@@ -85,12 +95,14 @@ public class LegacyPayloadService implements PayloadService {
                 payload.mimeType = mime;
                 payload = payloadRepository.saveAndFlush(payload);
             }
-            if (!preExistingFile.isPresent()) {
+            if (persistFile && !preExistingFile.isPresent()) {
                 persistFile(tmp, payload, persistType);
             }
         }finally {
-            log.trace("About to delete file {}", tmp.toPath());
-            Files.deleteIfExists(tmp.toPath());
+            if (tmp != null) {
+                log.trace("About to delete file {}", tmp.toPath());
+                Files.deleteIfExists(tmp.toPath());
+            }
         }
         return payload;
     }

@@ -50,6 +50,7 @@ import org.springframework.web.multipart.MultipartFile;
 import gsrs.security.canImportData;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -325,13 +326,19 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
     }
 
     private ImportTaskMetaData<T> predictSettings(ImportTaskMetaData<T> task, Map<String, String> inputParameters) throws Exception {
+        try (InputStream input = payloadService.getPayloadAsInputStream(task.payloadID).orElse(null)) {
+            return predictSettings(task, inputParameters, input);
+        }
+    }
+
+    private ImportTaskMetaData<T> predictSettings(ImportTaskMetaData<T> task, Map<String, String> inputParameters,
+                                                 InputStream input) throws Exception {
         log.trace("in predictSettings, task for file: {}  with payload: {}", task.getFilename(), task.payloadID);
         ImportAdapterFactory<T> adaptFac = fetchAdapterFactory(task);
         adaptFac.setInputParameters(task.inputSettings);
         log.trace("got back adaptFac with name: {}", adaptFac.getAdapterName());
-        Optional<InputStream> iStream = payloadService.getPayloadAsInputStream(task.payloadID);
         ObjectNode parameters = mapper.convertValue(inputParameters, ObjectNode.class);
-        ImportAdapterStatistics predictedSettings = iStream.isPresent() ? adaptFac.predictSettings(iStream.get(), parameters):null;
+        ImportAdapterStatistics predictedSettings = input != null ? adaptFac.predictSettings(input, parameters):null;
 
         ImportTaskMetaData<T> newMeta = task.copy();
         if (predictedSettings != null) {
@@ -716,12 +723,14 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             TransactionTemplate transactionTemplate = new TransactionTemplate(platformTransactionManager);
             transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
+            byte[] content;
             Payload payload;
             try {
+                content = file.getBytes();
                 payload = payloadService.createPayload(file.getOriginalFilename(),
                         PayloadController.predictMimeTypeFromFile(file),
-                        file.getBytes(),
-                        PayloadService.PayloadPersistType.TEMP);
+                        content,
+                        PayloadService.PayloadPersistType.TEMP, false);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -733,7 +742,9 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             itmd.setFileEncoding(fileEncoding);
             itmd.setInputSettings(queryParameterNode);
             if (itmd.getAdapter() != null && itmd.getAdapterSettings() == null) {
-                itmd = predictSettings(itmd, queryParameters);
+                try (InputStream input = new ByteArrayInputStream(content)) {
+                    itmd = predictSettings(itmd, queryParameters, input);
+                }
                 //save after we assign the fields we'll need later on
             }
             log.trace("queryParameterNode: {}", queryParameterNode);
@@ -752,7 +763,8 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             ArrayNode previewNode = JsonNodeFactory.instance.arrayNode();
             AtomicInteger counter = new AtomicInteger(0);
             AtomicInteger errorCounter = new AtomicInteger(0);
-            try( Stream<T> objectStream = importUtilities.generateObjects(itmd, queryParameters)){
+            try (InputStream input = new ByteArrayInputStream(content);
+                 Stream<T> objectStream = importUtilities.generateObjects(itmd, queryParameters, input)) {
                 objectStream.forEach(object -> {
                     try {
                         int currentCount = counter.incrementAndGet();

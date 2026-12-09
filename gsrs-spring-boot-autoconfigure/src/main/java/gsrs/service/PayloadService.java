@@ -47,6 +47,25 @@ public interface PayloadService {
 
     Payload createPayload (String name, String mime, InputStream content, PayloadPersistType persistType) throws IOException;
 
+    default Payload createPayload(String name, String mime, String content, PayloadPersistType persistType,
+                                  boolean persistFile) throws IOException {
+        return createPayload(name, mime, content.getBytes("utf-8"), persistType, persistFile);
+    }
+
+    default Payload createPayload(String name, String mime, byte[] content, PayloadPersistType persistType,
+                                  boolean persistFile) throws IOException {
+        return createPayload(name, mime, new ByteArrayInputStream(content), persistType, persistFile);
+    }
+
+    /**
+     * Creates or reuses payload metadata, optionally storing the content.
+     * When {@code persistFile} is false, no new content is stored on disk or in the database;
+     * existing content for a matching payload is left intact. The persist type applies only
+     * when content is stored. Content cannot be retrieved later unless it was already stored.
+     */
+    Payload createPayload(String name, String mime, InputStream content, PayloadPersistType persistType,
+                          boolean persistFile) throws IOException;
+
     Optional<InputStream> getPayloadAsInputStream(Payload payload) throws IOException;
     Optional<InputStream> getPayloadAsInputStream(UUID payloadId) throws IOException;
 
