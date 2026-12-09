@@ -770,9 +770,9 @@ public abstract class AbstractImportSupportingGsrsEntityController<C extends Abs
             }
             ObjectNode result = JsonNodeFactory.instance.objectNode();
             log.trace("set up output node");
-            result.put("total records", counter.get());
-            result.put("total errors", errorCounter.get());
-            result.set("parsed data", previewNode);
+            result.put("totalRecords", counter.get());
+            result.put("totalErrors", errorCounter.get());
+            result.set("parsedData", previewNode);
             return new ResponseEntity<>(GsrsControllerUtil.enhanceWithView(result, queryParameters), HttpStatus.OK);
         } catch (Throwable t) {
             t.printStackTrace();
