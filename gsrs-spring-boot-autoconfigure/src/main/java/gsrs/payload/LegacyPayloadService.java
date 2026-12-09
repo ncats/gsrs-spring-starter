@@ -7,6 +7,7 @@ import gsrs.service.PayloadService;
 import ix.core.models.FileData;
 import ix.core.models.Payload;
 import ix.utils.Util;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +26,7 @@ import java.util.UUID;
  * ginas home directory to save and return Files.
  */
 
+@Slf4j
 public class LegacyPayloadService implements PayloadService {
 
     private final PayloadRepository payloadRepository;
@@ -52,49 +54,54 @@ public class LegacyPayloadService implements PayloadService {
             throw new IOException(e);
         }
         File tmp = File.createTempFile("___", ".tmp", configuration.getBase());
-
-        long size=0L;
-        try(OutputStream fos = new BufferedOutputStream(new FileOutputStream (tmp));
-            InputStream in = new DigestInputStream(new BufferedInputStream(content), md)) {
-            //default buffersize of BufferedOutputStream is 8K
-            byte[] buf = new byte[8192];
-
-            size = 0L;
-            int bytesRead=0;
-            while ( (bytesRead = in.read(buf)) > 0){
-                fos.write(buf, 0, bytesRead);
-                size += bytesRead;
-            }
-        }
         Payload payload = null;
-        String sha1 = Util.toHex(md.digest());
-        Optional<File> preExistingFile = Optional.empty();
-        Optional<Payload> preExistingPayload = payloadRepository.findBySha1(sha1);
-        if(preExistingPayload.isPresent()){
-            payload = preExistingPayload.get();
-            preExistingFile = getPayloadAsFile(payload);
+        try {
+            long size = 0L;
+            try (OutputStream fos = new BufferedOutputStream(new FileOutputStream(tmp));
+                 InputStream in = new DigestInputStream(new BufferedInputStream(content), md)) {
+                //default buffersize of BufferedOutputStream is 8K
+                byte[] buf = new byte[8192];
 
-        }
+                size = 0L;
+                int bytesRead = 0;
+                while ((bytesRead = in.read(buf)) > 0) {
+                    fos.write(buf, 0, bytesRead);
+                    size += bytesRead;
+                }
+            }
+            String sha1 = Util.toHex(md.digest());
+            Optional<File> preExistingFile = Optional.empty();
+            Optional<Payload> preExistingPayload = payloadRepository.findBySha1(sha1);
+            if (preExistingPayload.isPresent()) {
+                payload = preExistingPayload.get();
+                preExistingFile = getPayloadAsFile(payload);
+            }
 
-        if(payload ==null){
-            payload = new Payload();
-            payload.sha1= sha1;
-            payload.size = size;
-            payload.name = name;
-            payload.mimeType = mime;
-            payload = payloadRepository.saveAndFlush(payload);
-        }
-        if(!preExistingFile.isPresent()){
-           persistFile(tmp, payload, persistType);
+            if (payload == null) {
+                payload = new Payload();
+                payload.sha1 = sha1;
+                payload.size = size;
+                payload.name = name;
+                payload.mimeType = mime;
+                payload = payloadRepository.saveAndFlush(payload);
+            }
+            if (!preExistingFile.isPresent()) {
+                persistFile(tmp, payload, persistType);
+            }
+        }finally {
+            log.trace("About to delete file {}", tmp.toPath());
+            Files.deleteIfExists(tmp.toPath());
         }
         return payload;
     }
+
     private File persistFile(File tmpFile, Payload payload, PayloadPersistType ptype) throws IOException {
         //file system persist
         //this was copied from GSRS 2.7 PayloadPlugin with minor adjustments
 
         //TODO does this belong here or in the configuration? maybe here? and make the configuration object a thin model?
         File saveFile = configuration.createNewSaveFileFor(payload);
+        log.trace("going to move file {} to {}", tmpFile.toPath(), saveFile.toPath());
         Files.move(tmpFile.toPath(), saveFile.toPath(), StandardCopyOption.ATOMIC_MOVE);
 
         //database persist
