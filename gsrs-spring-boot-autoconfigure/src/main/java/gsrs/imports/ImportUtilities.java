@@ -609,6 +609,15 @@ public class ImportUtilities<T> {
 
 
     public Stream<T> generateObjects(AbstractImportSupportingGsrsEntityController.ImportTaskMetaData<T> task, Map<String, String> settingsMap) throws Exception {
+        Optional<InputStream> streamHolder = payloadService.getPayloadAsInputStream(task.getPayloadID());
+        if (streamHolder.isPresent()) {
+            return generateObjects(task, settingsMap, streamHolder.get());
+        }
+        return Stream.empty();
+    }
+
+    public Stream<T> generateObjects(AbstractImportSupportingGsrsEntityController.ImportTaskMetaData<T> task,
+                                     Map<String, String> settingsMap, InputStream stream) throws Exception {
         log.trace("starting in generateObjects. task: " + task.toString());
         log.trace("using encoding {}, looking for payload with ID {}", task.getFileEncoding(), task.getPayloadID());
         ObjectNode settingsNode = mapper.convertValue(settingsMap, ObjectNode.class);
@@ -617,12 +626,7 @@ public class ImportUtilities<T> {
         }
         ImportAdapterFactory<T> factory = fetchAdapterFactory(task);
         ImportAdapter<T> adapter = factory.createAdapter(task.getAdapterSettings());
-        Optional<InputStream> streamHolder = payloadService.getPayloadAsInputStream(task.getPayloadID());
-        if (streamHolder.isPresent()) {
-            InputStream stream = streamHolder.get();
-            return adapter.parse(stream, settingsNode, task.getAdapterSchema());
-        }
-        return Stream.empty();
+        return adapter.parse(stream, settingsNode, task.getAdapterSchema());
     }
 
     public JsonNode handleObjectCreation(AbstractImportSupportingGsrsEntityController.ImportTaskMetaData task,
