@@ -19,6 +19,7 @@ import ix.core.models.Session;
 import ix.core.models.UserProfile;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -131,6 +132,42 @@ public class LoginController {
             return new ResponseEntity<>(roleArray, HttpStatus.OK);
         }
         return new ResponseEntity<>("Roles not found", HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    /**
+     * Returns user profile IDs grouped by directly assigned role names.
+     * Requires the Manage Users privilege and includes inactive profiles.
+     * Profiles with multiple roles appear under each role, without duplicate
+     * IDs for repeated assignments of the same role. Unassigned roles are omitted.
+     *
+     * Authentication and authorization failures are handled by the security layer
+     * (normally 401 Unauthorized and 403 Forbidden, respectively).
+     *
+     * @return 200 OK with role names mapped to user profile IDs, as used by
+     *         {@code /api/v1/users/{id}}; an empty map if no roles are assigned.
+     *         Returns 500 Internal Server Error if profiles cannot be retrieved
+     *         or an assigned profile ID does not fit in an integer.
+     */
+    @canManageUsers
+    @Transactional(readOnly = true)
+    @GetMapping("api/v1/usersbyrole")
+    public ResponseEntity<Object> getUsersByRole() {
+        try {
+            Map<String, List<Integer>> usersByRole = new LinkedHashMap<>();
+            for (UserProfile profile : repository.findAll()) {
+                profile.getRoles().stream()
+                        .map(role -> role.getRole())
+                        .distinct()
+                        .forEach(role -> usersByRole.computeIfAbsent(role, key -> new ArrayList<>())
+                                .add(Math.toIntExact(profile.id)));
+            }
+            return ResponseEntity.ok(usersByRole);
+        } catch (DataAccessException | ArithmeticException e) {
+            log.error("Unable to retrieve users by role", e);
+            return new ResponseEntity<>(GsrsControllerConfiguration.createStatusJson(
+                    "Unable to retrieve users by role", HttpStatus.INTERNAL_SERVER_ERROR.value()),
+                    HttpStatus.INTERNAL_SERVER_ERROR);
+        }
     }
 
     @GetMapping({"api/v1/haspriv"})
