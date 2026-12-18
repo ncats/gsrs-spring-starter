@@ -64,6 +64,12 @@ the GSRS 2.x codebase so that any REST clients don't have to change.
 API Routes for fetching entities by id, or searches should use the same URIs and return either identical JSON responses
 or at least similar enough that the same JSON parsing code in the client does not have to change. 
 
+`GET /api/v1/usersbyrole` requires the Manage Users privilege and returns assigned role names mapped to lists of
+user profile IDs, as used by `/api/v1/users/{id}`. Users with multiple roles appear under each assigned role;
+inactive profiles are included. A successful request returns 200 OK, including an empty map when no roles are
+assigned. Database retrieval failures or IDs outside the signed 32-bit integer range return 500 Internal Server Error.
+Authentication and permission failures use the existing security handlers (normally 401 and 403, respectively).
+
 ### GSRS backend should be easy to port
 While the backend GSRS is substantially different between version 2 and 3, customized
 GSRS code should have an easy migration path thanks to Spring's Dependency Injection. 
@@ -910,4 +916,3 @@ fields.
 
 ##### Explicitly Ignore a Field
 The MatchesExample matcher has a `ignoreField(String)` method to explicitly tell the matcher to ignore specific fields.
-
